@@ -1,0 +1,250 @@
+import random
+from itertools import combinations
+
+
+# ---------------------------------------------------------------------------
+# Types & constants
+# ---------------------------------------------------------------------------
+
+COOPERATE = "C"
+DEFECT = "D"
+
+
+def compute_points(a1: str, a2: str) -> tuple[int, int]:
+    if a1 == COOPERATE and a2 == COOPERATE:
+        return (3, 3)
+    if a1 == COOPERATE and a2 == DEFECT:
+        return (0, 5)
+    if a1 == DEFECT and a2 == COOPERATE:
+        return (5, 0)
+    return (0, 0)
+
+
+def generate_id() -> str:
+    return str(random.randint(10000, 99999))
+
+
+# ---------------------------------------------------------------------------
+# Bot definitions
+# ---------------------------------------------------------------------------
+
+class Bot:
+    def __init__(self, name: str, strategy):
+        self.id = generate_id()
+        self.name = name
+        self._strategy = strategy
+
+    def decide(self, my_history: list[str], opponent_history: list[str]) -> str:
+        return self._strategy(my_history, opponent_history)
+
+    def __repr__(self):
+        return f"Bot(name={self.name!r}, id={self.id})"
+
+
+def revenge_strategy(my_history, opp_history):
+    if any(a == DEFECT for a in opp_history):
+        return DEFECT
+    return COOPERATE
+
+
+def angelo_strategy(my_history, opp_history):
+    return COOPERATE
+
+
+def betrayer_strategy(my_history, opp_history):
+    return DEFECT
+
+
+def tit_for_tat_strategy(my_history, opp_history):
+    if not opp_history:
+        return COOPERATE
+    return opp_history[-1]
+
+
+def random_strategy(my_history, opp_history):
+    return COOPERATE if random.random() < 0.5 else DEFECT
+
+
+def create_default_bots() -> list[Bot]:
+    return [
+        Bot("Revenge", revenge_strategy),
+        Bot("Angelo", angelo_strategy),
+        Bot("Betrayer", betrayer_strategy),
+        Bot("TitForTat", tit_for_tat_strategy),
+        Bot("Random", random_strategy),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Custom bot builder
+# ---------------------------------------------------------------------------
+
+def build_grudger(threshold: int):
+    def strategy(my_history, opp_history):
+        if opp_history.count(DEFECT) >= threshold:
+            return DEFECT
+        return COOPERATE
+    return strategy
+
+
+def build_random(cooperate_chance: float):
+    def strategy(my_history, opp_history):
+        return COOPERATE if random.random() < cooperate_chance else DEFECT
+    return strategy
+
+
+def build_conditional(window: int, threshold: int):
+    def strategy(my_history, opp_history):
+        recent = opp_history[-window:]
+        if recent.count(DEFECT) >= threshold:
+            return DEFECT
+        return COOPERATE
+    return strategy
+
+
+def build_pavlov(first_move: str = COOPERATE):
+    def strategy(my_history, opp_history):
+        if not my_history:
+            return first_move
+        last_mine = my_history[-1]
+        last_opp = opp_history[-1]
+        earned, _ = compute_points(last_mine, last_opp)
+        if earned > 0:
+            return last_mine
+        return DEFECT if last_mine == COOPERATE else COOPERATE
+    return strategy
+
+
+def build_forgiving_tft():
+    def strategy(my_history, opp_history):
+        if not opp_history:
+            return COOPERATE
+        if opp_history[-1] == DEFECT and random.random() < 0.1:
+            return COOPERATE
+        return opp_history[-1]
+    return strategy
+
+
+# ---------------------------------------------------------------------------
+# Match & tournament engine
+# ---------------------------------------------------------------------------
+
+def run_match(bot1: Bot, bot2: Bot, num_rounds: int) -> dict:
+    b1_history = []
+    b2_history = []
+    rounds = []
+
+    for _ in range(num_rounds):
+        a1 = bot1.decide(list(b1_history), list(b2_history))
+        a2 = bot2.decide(list(b2_history), list(b1_history))
+        p1, p2 = compute_points(a1, a2)
+        b1_history.append(a1)
+        b2_history.append(a2)
+        rounds.append({
+            "bot1_action": a1,
+            "bot2_action": a2,
+            "bot1_points": p1,
+            "bot2_points": p2,
+        })
+
+    bot1_total = sum(r["bot1_points"] for r in rounds)
+    bot2_total = sum(r["bot2_points"] for r in rounds)
+
+    return {
+        "bot1": bot1,
+        "bot2": bot2,
+        "rounds": rounds,
+        "bot1_total": bot1_total,
+        "bot2_total": bot2_total,
+    }
+
+
+def run_tournament(bots: list[Bot], num_rounds: int = 20) -> dict:
+    matches = []
+    scores = {bot.id: 0 for bot in bots}
+
+    for bot1, bot2 in combinations(bots, 2):
+        match = run_match(bot1, bot2, num_rounds)
+        matches.append(match)
+        scores[bot1.id] += match["bot1_total"]
+        scores[bot2.id] += match["bot2_total"]
+
+    leaderboard = sorted(bots, key=lambda b: scores[b.id], reverse=True)
+
+    return {
+        "matches": matches,
+        "scores": scores,
+        "leaderboard": leaderboard,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Display helpers
+# ---------------------------------------------------------------------------
+
+RANK_MEDALS = {0: "🥇", 1: "🥈", 2: "🥉"}
+
+def print_match(match: dict):
+    b1 = match["bot1"]
+    b2 = match["bot2"]
+    print(f"\n  {'─' * 60}")
+    print(f"  {b1.name} (#{b1.id})  vs  {b2.name} (#{b2.id})")
+    print(f"  {'─' * 60}")
+    print(f"  {'Rd':<4} {'Bot1':^6} {'Bot2':^6} {'+Bot1':>6} {'+Bot2':>6}")
+    print(f"  {'─' * 40}")
+
+    for i, r in enumerate(match["rounds"], 1):
+        p1 = f"+{r['bot1_points']}" if r["bot1_points"] > 0 else "0"
+        p2 = f"+{r['bot2_points']}" if r["bot2_points"] > 0 else "0"
+        print(f"  {i:<4} {r['bot1_action']:^6} {r['bot2_action']:^6} {p1:>6} {p2:>6}")
+
+    print(f"  {'─' * 40}")
+    print(f"  {'TOTAL':<4} {'':^6} {'':^6} {match['bot1_total']:>6} {match['bot2_total']:>6}")
+
+
+def print_tournament_results(result: dict):
+    leaderboard = result["leaderboard"]
+    scores = result["scores"]
+
+    print("\n" + "═" * 64)
+    print("  LEADERBOARD")
+    print("═" * 64)
+    for rank, bot in enumerate(leaderboard):
+        medal = RANK_MEDALS.get(rank, f"#{rank + 1}")
+        pts = scores[bot.id]
+        print(f"  {medal}  {bot.name:<20} #{bot.id}   {pts} pts")
+    print("═" * 64)
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    NUM_ROUNDS = 20
+
+    print("=" * 64)
+    print("  PRISONER'S DILEMMA TOURNAMENT")
+    print(f"  {NUM_ROUNDS} rounds per match · Round Robin")
+    print("=" * 64)
+
+    bots = create_default_bots()
+
+    # --- Uncomment to add your own custom bots ---
+    # bots.append(Bot("MyGrudger", build_grudger(threshold=2)))
+    # bots.append(Bot("Gambler",   build_random(cooperate_chance=0.7)))
+    # bots.append(Bot("Watcher",   build_conditional(window=3, threshold=2)))
+    # bots.append(Bot("Pavlov",    build_pavlov(first_move=COOPERATE)))
+    # bots.append(Bot("ForgTFT",   build_forgiving_tft()))
+
+    print("\nBOT ROSTER:")
+    for bot in bots:
+        print(f"  • {bot.name:<20} ID: {bot.id}")
+
+    result = run_tournament(bots, num_rounds=NUM_ROUNDS)
+
+    print("\n\nBATTLE RESULTS:")
+    for match in result["matches"]:
+        print_match(match)
+
+    print_tournament_results(result)
